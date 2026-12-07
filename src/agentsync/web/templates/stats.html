@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+{% block title %}Stats · agentsync{% endblock %}
+{% macro chart(c, days) -%}
+<div class="chartbox">
+  <div class="ct">{{ c.title }}
+    <span class="legend">{% for s in c.series %}<i class="sw s-{{ s.name }}"></i>{{ agent_label.get(s.name, s.name) }} {% endfor %}</span></div>
+  <div class="chart">{% for d in days %}{% set i = loop.index0 %}<div class="day">
+    {%- for s in c.series %}{% if s.values[i] %}<div class="s-{{ s.name }}" style="height:{{ (100 * s.values[i] / c.max_total)|round(2) }}%" title="{{ d.strftime('%b %-d') }} · {{ agent_label.get(s.name, s.name) }}: {{ s.values[i] }}"></div>{% endif %}{% endfor -%}
+  </div>{% endfor %}</div>
+  <div class="xaxis">{% for d in days %}<span>{% if loop.first or loop.last or (d.weekday() == 0 and loop.index0 >= 3 and loop.revindex0 >= 3) %}{{ d.strftime('%b %-d') }}{% endif %}</span>{% endfor %}</div>
+</div>
+{%- endmacro %}
+{% block body %}
+<div class="bar">
+  {% include "_nav.html" %}
+  {% include "_searchbar.html" %}
+  <span class="seg">{% for r in ranges %}<a href="/stats?range={{ r }}" class="{{ 'on' if r == range }}">{{ r }}d</a>{% endfor %}</span>
+</div>
+
+{% include "_health.html" %}
+
+<section class="stats">
+<h2>Archive</h2>
+<table class="grid">
+  <thead><tr><th>Agent</th><th class="n">Sessions</th><th class="n" title="Sub-agent runs">Sub</th>
+    <th class="n" title="Copies linked to a primary session">Copies</th><th class="n">Excluded</th>
+    <th class="n">Messages</th><th class="n">Tool calls</th><th class="n">Files</th><th class="n">Size</th>
+    <th class="n">Raw records</th><th>First</th><th>Latest</th></tr></thead>
+  <tbody>{% for t in totals %}
+  <tr{% if t.agent is none %} class="total"{% endif %}>
+    <td>{% if t.agent %}<span class="chip {{ agent_class.get(t.agent, '') }}">{{ agent_label.get(t.agent, t.agent) }}</span>{% else %}Total{% endif %}</td>
+    <td class="n">{{ t.sessions|num }}</td><td class="n">{{ t.children|num }}</td><td class="n">{{ t.duplicates|num }}</td>
+    <td class="n">{{ t.excluded|num }}</td><td class="n">{{ t.messages|num }}</td><td class="n">{{ t.tool_calls|num }}</td>
+    <td class="n">{{ t.files|num }}</td><td class="n">{{ t.bytes|filesize }}</td><td class="n">{{ t.raw_records|num }}</td>
+    <td>{{ t.first_started|when(now) }}</td><td>{{ t.last_activity|when(now) }}</td>
+  </tr>{% endfor %}</tbody>
+</table>
+
+<h2>Summaries <span class="muted">· {% if queue.count %}Queue: {{ queue.count }} · ≈ {{ queue.eta|duration }} to clear{% else %}Queue empty{% endif %}</span></h2>
+<table class="cov">
+  {% for c in coverage %}
+  <tr{% if c.agent is none %} class="total"{% endif %}>
+    <td class="who">{% if c.agent %}<span class="chip {{ agent_class.get(c.agent, '') }}">{{ agent_label.get(c.agent, c.agent) }}</span>{% else %}All{% endif %}</td>
+    <td class="barcell"><div class="covbar">{% for st, n in c.counts.items() %}{% if n %}<div class="st-{{ st }}" style="flex-grow:{{ n }}" title="{{ n }} {{ state_label[st] }}"></div>{% endif %}{% endfor %}</div></td>
+    <td class="covtext">{% for st, n in c.counts.items() if n %}{{ n }} {{ state_label[st] }}{% if not loop.last %} · {% endif %}{% else %}<span class="muted">no sessions</span>{% endfor %}</td>
+  </tr>
+  {% endfor %}
+</table>
+<div class="legend">{% for st, label in state_label.items() %}<i class="sw st-{{ st }}"></i>{{ label }} {% endfor %}</div>
+
+<h2>Problems</h2>
+{% if failing or ingest_problems %}
+<ul class="problems">
+  {% for f in failing %}
+  <li><span class="chip {{ agent_class.get(f.agent, '') }}">{{ agent_label.get(f.agent, f.agent) }}</span>
+    <a href="/s/{{ f.id }}"><b>{{ f.description }}</b></a> <span class="muted">{{ f.project or "" }}</span>
+    <div class="meta">summary failing · {{ f.attempts }} attempt{{ 's' if f.attempts != 1 }} · <span class="err">{{ f.error }}</span>
+      · retry {% if f.next_try_at and f.next_try_at > now %}in {{ (f.next_try_at - now)|duration }}{% else %}now{% endif %}
+      · <code>uv run agentsync summarize {{ f.id }}</code></div>
+  </li>
+  {% endfor %}
+  {% for p in ingest_problems %}
+  <li><span class="chip">{{ p.stage }}</span> <span class="target">{{ p.target or "—" }}</span>
+    <div class="meta">ingest error · <span class="err">{{ p.message }}</span>
+      · ×{{ p.count }}{% if p.count > 1 %} since {{ p.first_seen|when(now) }}{% endif %} · last {{ p.last_seen|when(now) }}
+      ({{ (now - p.last_seen)|ago }} ago)</div>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}<p class="empty">No problems.</p>{% endif %}
+
+<h2>Activity <span class="muted">· last {{ range }} days</span></h2>
+{{ chart(activity.sessions, activity.days) }}
+{{ chart(activity.summaries, activity.days) }}
+{{ chart(activity.raw, activity.days) }}
+
+<h2>Recent cycles <span class="muted">· busy cycles only; idle ones kept 7 days</span></h2>
+{% macro idle(n) %}{% if n %}<tr class="idle"><td colspan="8">… {{ n }} idle cycle{{ 's' if n != 1 }} …</td></tr>{% endif %}{% endmacro %}
+{% if runs.rows or runs.idle_latest %}
+<table class="grid runs">
+  <thead><tr><th>Started</th><th class="n">Took</th><th class="n">Files</th><th class="n">New lines</th>
+    <th class="n">Snapshots</th><th class="n">Rebuilt</th><th class="n">Summaries ok / failed</th><th>Errors</th></tr></thead>
+  <tbody>
+  {{ idle(runs.idle_latest) }}
+  {% for r in runs.rows %}
+  <tr>
+    <td>{{ r.started_at|when(now) }}</td>
+    <td class="n">{% if r.finished_at %}{{ r.duration|took }}{% else %}<span class="muted">running</span>{% endif %}</td>
+    <td class="n">{{ r.files|num }}</td><td class="n">{{ r.new_lines|num }}</td><td class="n">{{ r.snapshots|num }}</td>
+    <td class="n">{{ r.sessions_rebuilt|num }}</td>
+    <td class="n">{{ r.summaries_ok }} / {% if r.summaries_failed %}<span class="err">{{ r.summaries_failed }}</span>{% else %}0{% endif %}</td>
+    <td class="errs">{% for e in r.errors[:3] %}<span class="err" title="{{ e.target }}">{{ e.stage }}: {{ e.message }}</span>{{ "; " if not loop.last }}{% endfor %}{% if r.errors|length > 3 %} <span class="muted">+{{ r.errors|length - 3 }} more</span>{% endif %}</td>
+  </tr>
+  {{ idle(r.idle_before) }}
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}<p class="empty">No ingest cycles recorded yet.</p>{% endif %}
+</section>
+{% endblock %}

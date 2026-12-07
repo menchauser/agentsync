@@ -1,0 +1,12 @@
+{"type": "metadata", "protocol_version": "1.5", "created_at": 1795946400000}
+{"type": "turn.prompt", "agentId": "main", "input": [{"type": "text", "text": "<meta awareness=\"low\" timestamp=\"2026-12-01 10:00\" />\nCompare Greek grammar books"}], "origin": {"kind": "user"}, "turnId": 0, "time": 1795946400001}
+{"message": {"message": {"role": "user", "content": [{"type": "text", "text": "<meta awareness=\"low\" timestamp=\"2026-12-01 10:00\" />\nCompare Greek grammar books"}]}, "meta": {"source": "input"}}, "type": "agent.message.appended", "time": 1795946400002, "kind": "event"}
+{"type": "llm.request", "agentId": "main", "kind": "loop", "provider": "openai", "model": "k3d1-agent", "modelAlias": "k3d1-agent", "time": 1795946400003}
+{"message": {"message": {"role": "assistant", "content": [{"type": "think", "think": "search first"}], "toolCalls": [{"type": "function", "id": "tool_1", "name": "WebSearch", "arguments": "{\"query\":\"greek grammar review\"}"}]}, "meta": {"source": "assistant"}}, "type": "agent.message.appended", "time": 1795946400004, "kind": "event"}
+{"type": "interaction.request", "agentId": "main", "id": "user_tool_1", "kind": "user_tool", "toolCallId": "tool_1", "request": {"turnId": 0, "toolCallId": "tool_1", "name": "WebSearch", "args": {"query": "greek grammar review"}}, "time": 1795946400005}
+{"type": "interaction.resolved", "agentId": "main", "id": "user_tool_1", "response": {"output": "Smyth ..."}, "time": 1795946400006}
+{"message": {"message": {"role": "tool", "content": [{"type": "text", "text": "Smyth, Goodwin, CGCG"}], "toolCallId": "tool_1"}, "meta": {"source": "tool"}}, "type": "agent.message.appended", "time": 1795946400007, "kind": "event"}
+{"type": "usage.record", "agentId": "main", "model": "k3d1-agent", "usage": {"inputOther": 974, "output": 140, "inputCacheRead": 20480, "inputCacheCreation": 0}, "usageScope": "turn", "time": 1795946400008}
+{"message": {"message": {"role": "assistant", "content": [{"type": "think", "think": "write"}, {"type": "text", "text": "Smyth is the classic reference."}]}, "meta": {"source": "assistant"}}, "type": "agent.message.appended", "time": 1795946400009, "kind": "event"}
+{"type": "usage.record", "agentId": "main", "model": "k3d1-agent", "usage": {"inputOther": 10, "output": 50, "inputCacheRead": 21000, "inputCacheCreation": 0}, "usageScope": "turn", "time": 1795946400010}
+{"type": "turn.ended", "agentId": "main", "turnId": 0, "reason": "completed", "durationMs": 9, "time": 1795946400011}

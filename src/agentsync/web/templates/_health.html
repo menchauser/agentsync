@@ -1,0 +1,12 @@
+<div id="health" class="health {{ h.status }}" hx-get="/stats/health" hx-trigger="every 30s" hx-swap="outerHTML">
+  <div class="hmain"><span class="hdot"></span>
+  {%- if h.status == "unknown" %} No ingest cycles recorded yet. Is <code>agentsync serve</code> running?
+  {%- else %} <b>{{ {"ok": "Loop OK", "warn": "Needs attention", "down": "Loop down"}[h.status] }}</b>
+    {%- if h.running_since %} · cycle running since {{ h.running_since|when(now) }}{% endif %}
+    {%- if h.last_run %} · last cycle {{ h.last_run.finished_at|when(now) }} ({{ (now - h.last_run.finished_at)|ago }} ago), took {{ h.last_run.duration|took }}{% endif %}
+    {%- for r in h.reasons %} · <span class="reason">{{ r }}</span>{% endfor %}
+  {%- endif %}</div>
+  <div class="hsub">new data:
+    {%- for a, ts in h.last_data.items() %} {{ agent_label.get(a, a) }} {{ ts|when(now) if ts else "—" }}{{ "," if not loop.last }}{% endfor %}
+    · last summary {{ h.last_summary|when(now) if h.last_summary else "—" }}</div>
+</div>

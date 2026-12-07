@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}agentsync{% endblock %}</title>
+<link rel="stylesheet" href="/static/style.css?v={{ static_v }}">
+<script src="/static/htmx.min.js"></script>
+</head>
+<body>
+<main class="m">
+{% block body %}{% endblock %}
+</main>
+<script>
+document.addEventListener("click", function (e) {
+  if (e.target.closest("a, button, input, select, label")) return;
+  var row = e.target.closest("tr.row");
+  if (row) { row.classList.toggle("open"); return; }
+  var grp = e.target.closest("tr.grp");
+  if (grp) {
+    var body = grp.closest("tbody");
+    body.classList.toggle("collapsed");
+  }
+});
+</script>
+</body>
+</html>

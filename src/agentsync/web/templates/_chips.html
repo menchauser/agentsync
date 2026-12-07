@@ -1,0 +1,1 @@
+{% for a in agents %}<span class="chip {{ agent_class.get(a, '') }}">{{ agent_label.get(a, a) }}</span>{% if not loop.last %} {% endif %}{% endfor %}

@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}{{ (q ~ " · ") if q }}Search · agentsync{% endblock %}
+{% block body %}
+<form class="searchpage" action="/search" method="get">
+  <input type="hidden" name="f" value="1">
+  <div class="bar">
+    {% include "_nav.html" %}
+    <input class="search" type="search" name="q" value="{{ q }}" placeholder="Search all sessions…  (&quot;exact phrase&quot;, -exclude, a or b)" autofocus autocomplete="off">
+    <select name="days" onchange="this.form.submit()">
+      <option value="">All time</option>
+      {% for d in search_days %}<option value="{{ d }}" {{ 'selected' if p.days and p.days|string == d }}>Last {{ d }} day{{ 's' if d != '1' }}</option>{% endfor %}
+    </select>
+    <select name="agent" onchange="this.form.submit()">
+      <option value="">All agents</option>
+      {% for a in filters.agents %}<option value="{{ a }}" {{ 'selected' if p.agent == a }}>{{ agent_label[a] }}</option>{% endfor %}
+    </select>
+    <select name="project" onchange="this.form.submit()">
+      <option value="">All projects</option>
+      {% for pr in filters.projects %}<option value="{{ pr }}" {{ 'selected' if p.project == pr }}>{{ pr }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="bar tog">
+    <label><input type="checkbox" name="prompts" {{ 'checked' if p.prompts }} onchange="this.form.submit()"> prompts</label>
+    <label><input type="checkbox" name="replies" {{ 'checked' if p.replies }} onchange="this.form.submit()"> replies</label>
+    <label><input type="checkbox" name="tools" {{ 'checked' if p.tools }} onchange="this.form.submit()"> tool output</label>
+    <span class="sep">·</span>
+    <label>sort <select name="sort" onchange="this.form.submit()">
+      <option value="relevance" {{ 'selected' if p.sort == 'relevance' }}>relevance</option>
+      <option value="date" {{ 'selected' if p.sort == 'date' }}>date</option>
+    </select></label>
+  </div>
+</form>
+{% if result is not none %}
+<div class="info">{{ result.total_sessions }} session{{ 's' if result.total_sessions != 1 }} · {{ result.total_matches }} match{{ 'es' if result.total_matches != 1 }}{% if result.total_sessions > result.hits|length %} · showing top {{ result.hits|length }}{% endif %}</div>
+{% for h in result.hits %}
+<div class="hit">
+  <div class="t"><a href="/s/{{ h.session_id }}">{{ h.description }}</a></div>
+  <div class="meta">{% with agents=h.agents %}{% include "_chips.html" %}{% endwith %} {{ h.project or "" }} · {{ h.last_activity_at|when(now) }} · {{ h.match_count }} match{{ 'es' if h.match_count != 1 }}</div>
+  <div class="hitbody">
+    {% with snippets=h.snippets, session_id=h.session_id %}{% include "_matches.html" %}{% endwith %}
+    {% if h.match_count > h.snippets|length %}<div class="more"><a role="button" class="showall" hx-get="/search/matches?session={{ h.session_id|urlencode }}&{{ qs }}" hx-target="closest .hitbody" hx-swap="innerHTML">Show all {{ h.match_count }} matches</a></div>{% endif %}
+  </div>
+  <div class="more"><a href="/s/{{ h.session_id }}">Open session</a></div>
+</div>
+{% endfor %}
+{% endif %}
+{% endblock %}

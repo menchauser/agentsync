@@ -1,0 +1,3 @@
+{% for sn in snippets %}
+<a class="snip" href="/s/{{ session_id }}{% if sn.message_id > 0 %}?m={{ sn.message_id }}#m{{ sn.message_id }}{% endif %}"><span class="role">{{ role_label.get(sn.role, sn.role) }}</span> {{ sn.html|safe }}</a>
+{% endfor %}

@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Recent sessions · agentsync{% endblock %}
+{% macro row(r, show_project) -%}
+<tr class="row{% if r.waiting %} waiting{% endif %}">
+  <td class="dotcell">{% if r.waiting %}<span class="dot" title="Waiting on you"></span>{% endif %}</td>
+  <td class="when">{{ r.last_activity_at|when(now) }}</td>
+  <td class="len" title="{{ r.started_at|when(now) }} – {{ r.last_activity_at|when(now) }}">{{ r.length|duration }}</td>
+  <td class="agents">{% with agents=r.agents %}{% include "_chips.html" %}{% endwith %}</td>
+  {% if show_project %}<td class="project" title="{{ r.project or '' }}">{{ r.project or "" }}</td>{% endif %}
+  <td class="title"><a href="/s/{{ r.id }}"><b>{{ r.description }}</b></a>
+    {% if r.summary %}<div class="sum">{{ r.summary }}</div>{% endif %}
+    {% if r.waiting and r.next_action %}<div class="todo">▶ {{ r.next_action }}</div>{% endif %}
+  </td>
+</tr>
+{%- endmacro %}
+{% macro th(col, label, title="", arrow=True) -%}
+{%- set on = col == sort -%}
+<th class="sortable{{ ' sorted' if on }}"><a href="/?sort={{ col }}&amp;dir={{ ('asc' if sort_dir == 'desc' else 'desc') if on else default_dir[col] }}"{% if title %} title="{{ title }}"{% endif %}>{{ label }}{% if on and arrow %} {{ '▼' if sort_dir == 'desc' else '▲' }}{% endif %}</a></th>
+{%- endmacro %}
+{% block body %}
+<div class="bar">
+  {% include "_nav.html" %}
+  {% include "_searchbar.html" %}
+  <span class="seg">{% for d in days_choices %}<a href="/?days={{ d }}" class="{{ 'on' if d == days }}">{{ 'All' if d == 'all' else d ~ 'd' }}</a>{% endfor %}</span>
+  <span class="seg">{% for a in agent_choices %}<a href="/?agent={{ a }}" class="{{ 'on' if a == agent }}">{{ 'All' if a == 'all' else agent_label[a] }}</a>{% endfor %}</span>
+  <a class="chip toggle{{ ' act' if waiting }}" href="/?waiting={{ 0 if waiting else 1 }}">● Waiting only</a>
+  <span class="seg"><a href="/?group=flat" class="{{ 'on' if group == 'flat' }}">Flat</a><a href="/?group=project" class="{{ 'on' if group == 'project' }}">Project</a></span>
+</div>
+<table class="sessions" data-group="{{ group }}">
+<colgroup><col class="c-dot"><col class="c-when"><col class="c-len"><col class="c-agents">{% if group != "project" %}<col class="c-project">{% endif %}<col class="c-title"></colgroup>
+{% if group == "project" %}
+  <thead><tr>{{ th("waiting", "●", "Sort by waiting", False) }}{{ th("updated", "Updated") }}{{ th("length", "Length", "Time between first and last activity") }}{{ th("agent", "Agent") }}{{ th("session", "Session") }}</tr></thead>
+  {% for g in groups %}
+  <tbody class="group">
+    <tr class="grp"><td colspan="5"><span class="caret"></span> {{ g.project }} <span class="muted">· {{ g.rows|length }} session{{ 's' if g.rows|length != 1 }}</span>
+      {% if g.waiting_count %}<span class="chip act">{{ g.waiting_count }} waiting</span>{% endif %}</td></tr>
+    {% for r in g.rows %}{{ row(r, False) }}{% endfor %}
+  </tbody>
+  {% endfor %}
+{% else %}
+  <thead><tr>{{ th("waiting", "●", "Sort by waiting", False) }}{{ th("updated", "Updated") }}{{ th("length", "Length", "Time between first and last activity") }}{{ th("agent", "Agent") }}{{ th("project", "Project") }}{{ th("session", "Session") }}</tr></thead>
+  <tbody>{% for r in rows %}{{ row(r, True) }}{% endfor %}</tbody>
+{% endif %}
+</table>
+{% if not rows %}<p class="empty">No {{ agent_label[agent] ~ ' ' if agent != 'all' }}sessions{% if days_n %} in the last {{ days_n }} day{{ 's' if days_n != 1 }}{% endif %}{{ ' waiting on you' if waiting }}.</p>{% endif %}
+{% endblock %}

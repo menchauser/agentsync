@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}{{ d.description }} · agentsync{% endblock %}
+{% macro transcript(d) -%}
+{% for it in d.items %}
+  {% if it.kind == "msg" %}
+  <div id="m{{ it.id }}" class="msg {{ it.role }}{{ ' hit' if it.id == hit }}">
+    <div class="who"><span class="role">{{ role_label.get(it.role, it.role) }}</span>{% if it.model %} <span class="muted">{{ it.model }}</span>{% endif %} <span class="muted">{{ it.ts|when(now) }}</span></div>
+    <div class="text">{{ it.text }}</div>
+  </div>
+  {% elif it.kind == "tool" %}
+  <details class="toolcall{{ ' err' if it.is_error }}"{{ ' open' if it.output and it.output.id == hit }}>
+    <summary>▸ <b>{{ it.name }}</b>: {{ it.input|truncate(160, True, '…') }}</summary>
+    <div class="toolin">{{ it.input }}</div>
+    {% if it.output %}<div id="m{{ it.output.id }}" class="toolout{{ ' hit' if it.output.id == hit }}">{{ it.output.text|truncate(20000, True, '\n…[truncated for display]') }}</div>{% endif %}
+  </details>
+  {% elif it.kind == "child" %}
+  <details class="child"{{ ' open' if hit in it.detail.contains }}>
+    <summary>▸ Sub-agent: <b>{{ it.detail.description }}</b> <span class="muted">· {{ it.detail.items|length }} items</span> <a href="/s/{{ it.detail.id }}">open</a></summary>
+    <div class="childbody">{{ transcript(it.detail) }}</div>
+  </details>
+  {% endif %}
+{% endfor %}
+{%- endmacro %}
+{% block body %}
+<div class="bar">
+  {% include "_nav.html" %}
+  {% include "_searchbar.html" %}
+</div>
+<header class="sess">
+  <h1>{{ d.description }}</h1>
+  <div class="meta">{% with agents=d.agents %}{% include "_chips.html" %}{% endwith %}
+    {{ d.project or "" }} · {{ d.started_at|when(now) }} – {{ d.last_activity_at|when(now) }}{% if d.started_at and d.last_activity_at %} ({{ (d.last_activity_at - d.started_at)|duration }}){% endif %}
+    {% if d.models %} · {{ d.models|join(", ") }}{% endif %}</div>
+  {% if d.summary %}<p class="sum">{{ d.summary }}</p>{% endif %}
+  {% if d.waiting %}<div class="todo">{% if d.next_action %}▶ {{ d.next_action }}{% else %}Waiting on you{% endif %}
+    <form method="post" action="/s/{{ d.id }}/drop{% if d.last_activity_at %}?at={{ d.last_activity_at.isoformat()|urlencode }}{% endif %}" class="drop"><button title="Not waiting any more; new activity brings it back">Drop</button></form></div>
+  {% elif d.dropped %}<div class="dropped muted">Dropped from waiting
+    <form method="post" action="/s/{{ d.id }}/undrop" class="drop"><button>Undrop</button></form></div>{% endif %}
+  <div class="files muted">{% if d.cwd %}cwd {{ d.cwd }}<br>{% endif %}{% for f in d.source_files %}{{ f }}<br>{% endfor %}</div>
+</header>
+<section class="transcript">{{ transcript(d) }}</section>
+{% if hit %}<script>var h=document.getElementById("m{{ hit }}"); if(h){h.scrollIntoView({block:"center"});}</script>{% endif %}
+{% endblock %}

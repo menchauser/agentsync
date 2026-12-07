@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  launchd agent template for `agentsync serve`. launchd expands neither `~` nor
+  environment variables, so the @...@ placeholders are filled in with absolute
+  values at install time; see "Run as a background service" in README.md.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>io.github.menchauser.agentsync</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>@UV@</string>
+    <string>run</string>
+    <string>--project</string>
+    <string>@PROJECT_DIR@</string>
+    <string>agentsync</string>
+    <string>serve</string>
+  </array>
+  <key>WorkingDirectory</key><string>@PROJECT_DIR@</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <!-- Must let the summarizer find the `claude` CLI. -->
+    <key>PATH</key><string>@PATH@</string>
+    <key>PYTHONUNBUFFERED</key><string>1</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>30</integer>
+  <key>StandardOutPath</key><string>@HOME@/Library/Logs/agentsync.log</string>
+  <key>StandardErrorPath</key><string>@HOME@/Library/Logs/agentsync.log</string>
+</dict>
+</plist>
