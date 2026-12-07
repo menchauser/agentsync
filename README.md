@@ -30,10 +30,13 @@ uv run agentsync migrate
 
 Settings come from environment variables:
 
-| Variable                 | Default                    | Meaning |
-|--------------------------|----------------------------|---------|
-| `AGENTSYNC_DSN`          | `postgresql:///agentsync`  | database to use |
-| `AGENTSYNC_PROJECTS_DIR` | unset                      | folder that holds your projects, e.g. `~/p` |
+| Variable                      | Default                   | Meaning |
+|-------------------------------|---------------------------|---------|
+| `AGENTSYNC_DSN`               | `postgresql:///agentsync` | database to use |
+| `AGENTSYNC_PROJECTS_DIR`      | unset                     | folder that holds your projects, e.g. `~/p` |
+| `AGENTSYNC_SUMMARY_MODEL`     | `haiku`                   | model name passed to `claude --model` (and to a custom summarizer via env) |
+| `AGENTSYNC_SUMMARY_CMD`       | unset                     | custom summarizer command replacing `claude` CLI (parsed with `shlex.split`, no shell) |
+| `AGENTSYNC_SUMMARY_TIMEOUT_S` | `120`                     | timeout in seconds per summary call |
 
 Sessions are grouped by project: the git root of the session's working directory, shown
 relative to your home (`~/p/pet/agentsync`). With `AGENTSYNC_PROJECTS_DIR=~/p` they are
@@ -52,6 +55,24 @@ uv run agentsync serve
 
 Once the service runs, it summarizes the whole backlog with Haiku, a few sessions every few
 minutes, which uses your Claude quota for a while after the first install.
+
+### Custom summarizer command
+
+If you want to call an internal endpoint or another model runner directly instead of the
+`claude` CLI, set `AGENTSYNC_SUMMARY_CMD` (for example `~/.local/bin/agentsync-cody`).
+agentsync runs the command without a shell (`shlex.split`, expanding a leading `~`), with
+`cwd` set to an empty scratch directory, the condensed and redacted transcript on **stdin**,
+and these environment variables:
+
+- `AGENTSYNC_SYSTEM_PROMPT`: the summary instructions
+- `AGENTSYNC_SUMMARY_SCHEMA`: the JSON Schema for the summary fields
+- `AGENTSYNC_PROMPT_VERSION`: prompt version (`v1`)
+- `AGENTSYNC_SUMMARY_MODEL`: configured model (or `--model` from `agentsync summarize`)
+
+The command writes a single JSON object to **stdout** with `description`, `summary`,
+`waiting_on_user`, `next_action` and optional `model`, `cost_usd`, `input_tokens`,
+`output_tokens` (a `claude --output-format json` envelope is also accepted). Non-zero exit
+codes trigger the normal retry backoff.
 
 ## Privacy
 
@@ -125,7 +146,7 @@ dropdb agentsync   # optional: deletes the index
 - `uv run agentsync serve`: web UI plus the background ingest and summary loop
 - `uv run agentsync ingest --once`: one ingest pass
 - `uv run agentsync rebuild`: re-derive normalized tables from the raw archive
-- `uv run agentsync summarize <session-id>`: summarize one session now
+- `uv run agentsync summarize <session-id> [--model <name>]`: summarize one session now
 
 ## Tests
 

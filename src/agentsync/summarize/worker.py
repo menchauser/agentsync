@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 
 from agentsync.config import Settings
 from agentsync.opslog import record_attempt
-from agentsync.summarize.claude_cli import PROMPT_VERSION, SummarizerError, run_haiku
+from agentsync.summarize.claude_cli import PROMPT_VERSION, SummarizerError, run_summary
 from agentsync.summarize.condense import condense
 from agentsync.summarize.state import SUMMARY_STATUS
 
@@ -40,7 +40,7 @@ def summarize_session(conn, session_id: str, settings: Settings, runner=subproce
     transcript = condense(conn, session_id)
     t0 = clock()
     try:
-        result = run_haiku(transcript, settings, runner=runner)
+        result = run_summary(transcript, settings, runner=runner)
     except SummarizerError as e:
         attempts = row["summary_attempts"] + 1
         record_attempt(conn, session_id=session_id, started_at=now, duration_ms=round((clock() - t0) * 1000),
@@ -56,9 +56,9 @@ def summarize_session(conn, session_id: str, settings: Settings, runner=subproce
                    input_tokens=result.input_tokens, output_tokens=result.output_tokens)
     conn.execute(
         "insert into session_summary(session_id, description, summary, waiting_on_user, next_action, "
-        "model, prompt_version, covers_until) values (%s,%s,%s,%s,%s,'haiku',%s,%s)",
+        "model, prompt_version, covers_until) values (%s,%s,%s,%s,%s,%s,%s,%s)",
         (session_id, result.description, result.summary, result.waiting_on_user, result.next_action,
-         PROMPT_VERSION, row["last_activity_at"]))
+         result.model or settings.summary_model, PROMPT_VERSION, row["last_activity_at"]))
     conn.execute("update session set summary_attempts=0, summary_error=null, summary_next_try_at=null "
                  "where id=%s", (session_id,))
     conn.commit()

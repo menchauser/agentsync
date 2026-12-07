@@ -216,6 +216,17 @@ def test_health_hung(db):
     assert h.status == "down" and h.reasons[0].startswith("cycle hung since")
 
 
+def test_health_hung_scales_with_summary_timeout(db):
+    from agentsync.config import Settings
+    slow = Settings(summary_timeout_s=300)
+    run(db, ago(10 * I))
+    run(db, ago(4 * I), finished=None)       # 720s < 3*300 + 60 = 960s
+    assert stats.health(db, NOW, slow).status == "ok"
+    db.execute("update ingest_run set started_at = %s where finished_at is null", (ago(1000),))
+    db.commit()
+    assert stats.health(db, NOW, slow).status == "down"
+
+
 def test_health_crashed(db):
     run(db, ago(60), errors=[{"stage": "cycle", "target": "", "message": "RuntimeError: db gone"}])
     h = stats.health(db, NOW, SETTINGS)

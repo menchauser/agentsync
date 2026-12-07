@@ -4,8 +4,8 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from agentsync.config import Settings
-from agentsync.summarize.claude_cli import SummarizerError, run_haiku
+from agentsync.config import Settings, default_summary_cmd, default_summary_model, default_summary_timeout_s
+from agentsync.summarize.claude_cli import PROMPT_VERSION, SUMMARY_SCHEMA, SYSTEM_PROMPT, SummarizerError, run_summary
 from agentsync.summarize.worker import due_sessions, summarize_pass, summarize_session
 
 NOW = datetime(2026, 12, 6, 12, 0, tzinfo=timezone.utc)
@@ -13,13 +13,13 @@ GOOD = {"description": "Fix build and commit", "summary": "User asked to fix the
         "waiting_on_user": True, "next_action": "Approve the commit."}
 
 
-def fake_runner(returncode=0, stdout=None, calls=None):
+def fake_runner(returncode=0, stdout=None, stderr="", calls=None):
     def run(cmd, **kw):
         if calls is not None:
             calls.append((cmd, kw))
         out = stdout if stdout is not None else json.dumps(
             {"type": "result", "is_error": False, "result": json.dumps(GOOD), "structured_output": GOOD})
-        return subprocess.CompletedProcess(cmd, returncode, out, "")
+        return subprocess.CompletedProcess(cmd, returncode, out, stderr)
     return run
 
 
@@ -35,65 +35,149 @@ def add_session(db, sid, last, *, parent=None, dup=None, excluded=False, user=Tr
         db.execute("insert into message(session_id, seq, role, text, text_norm) values (%s,0,'user','fix it','fix it')", (sid,))
 
 
-def test_run_haiku_parses_structured_output(settings):
+def test_run_summary_parses_structured_output(settings):
     calls = []
-    r = run_haiku("[user] hi", settings, runner=fake_runner(calls=calls))
+    r = run_summary("[user] hi", settings, runner=fake_runner(calls=calls))
     assert r.description == "Fix build and commit" and r.waiting_on_user is True
     cmd, kw = calls[0]
     assert cmd[1:4] == ["-p", "--model", "haiku"] and "--no-session-persistence" in cmd
     assert kw["input"] == "[user] hi" and kw["cwd"] == settings.summarizer_cwd and settings.summarizer_cwd.is_dir()
+    assert kw["timeout"] == 120 and "env" not in kw
 
 
-def test_run_haiku_falls_back_to_result_field(settings):
+def test_run_summary_uses_configured_model_and_timeout(tmp_path):
+    s = Settings(summarizer_cwd=tmp_path / "summ", summary_model="sonnet[1m]", summary_timeout_s=240)
+    calls = []
+    run_summary("x", s, runner=fake_runner(calls=calls))
+    cmd, kw = calls[0]
+    assert cmd[1:4] == ["-p", "--model", "sonnet[1m]"] and kw["timeout"] == 240
+
+
+def test_run_summary_falls_back_to_result_field(settings):
     out = json.dumps({"type": "result", "is_error": False, "result": json.dumps(GOOD)})
-    assert run_haiku("x", settings, runner=fake_runner(stdout=out)).next_action == "Approve the commit."
+    assert run_summary("x", settings, runner=fake_runner(stdout=out)).next_action == "Approve the commit."
 
 
 def test_description_capped_to_six_words(settings):
     out = json.dumps({"structured_output": {**GOOD, "description": "a b c d e f g h"}})
-    assert run_haiku("x", settings, runner=fake_runner(stdout=out)).description == "a b c d e f"
+    assert run_summary("x", settings, runner=fake_runner(stdout=out)).description == "a b c d e f"
 
 
 @pytest.mark.parametrize("rc,stdout,kind", [
     (1, "Not logged in", "exit"),
     (0, "not json", "unparseable"),
+    (0, "[]", "unparseable"),
     (0, json.dumps({"is_error": True, "result": "rate limited"}), "cli_error"),
+    (0, json.dumps({"is_error": True, "error": "quota exceeded"}), "cli_error"),
     (0, json.dumps({"structured_output": {**GOOD, "summary": "  "}}), "empty"),
+    (0, json.dumps({**GOOD, "summary": None}), "unparseable"),
 ])
-def test_run_haiku_errors(settings, rc, stdout, kind):
+def test_run_summary_errors(settings, rc, stdout, kind):
     with pytest.raises(SummarizerError) as e:
-        run_haiku("x", settings, runner=fake_runner(returncode=rc, stdout=stdout))
+        run_summary("x", settings, runner=fake_runner(returncode=rc, stdout=stdout))
     assert e.value.kind == kind
 
 
-def test_run_haiku_timeout(settings):
-    def boom(cmd, **kw):
-        raise subprocess.TimeoutExpired(cmd, 120)
+def test_run_summary_exit_includes_stderr_and_stdout(settings):
     with pytest.raises(SummarizerError) as e:
-        run_haiku("x", settings, runner=boom)
-    assert e.value.kind == "timeout" and str(e.value) == "timeout after 120s"
+        run_summary("x", settings, runner=fake_runner(returncode=2, stdout="partial", stderr="bad token"))
+    assert e.value.kind == "exit" and "bad token" in str(e.value) and "partial" in str(e.value)
 
 
-def test_run_haiku_missing_binary(settings):
+def test_run_summary_timeout(tmp_path):
+    s = Settings(summarizer_cwd=tmp_path / "summ", summary_timeout_s=45)
+
+    def boom(cmd, **kw):
+        raise subprocess.TimeoutExpired(cmd, 45)
+    with pytest.raises(SummarizerError) as e:
+        run_summary("x", s, runner=boom)
+    assert e.value.kind == "timeout" and str(e.value) == "timeout after 45s"
+
+
+def test_run_summary_missing_binary(settings):
     def boom(cmd, **kw):
         raise FileNotFoundError(cmd[0])
     with pytest.raises(SummarizerError) as e:
-        run_haiku("x", settings, runner=boom)
+        run_summary("x", settings, runner=boom)
     assert e.value.kind == "os"
 
 
-def test_run_haiku_usage(settings):
+def test_run_summary_usage(settings):
     env = {"structured_output": GOOD, "total_cost_usd": 0.00073629,
            "usage": {"input_tokens": 2, "cache_creation_input_tokens": 3016, "cache_read_input_tokens": 649,
                      "output_tokens": 4}}
-    r = run_haiku("x", settings, runner=fake_runner(stdout=json.dumps(env)))
+    r = run_summary("x", settings, runner=fake_runner(stdout=json.dumps(env)))
     assert (r.cost_usd, r.input_tokens, r.output_tokens) == (0.00073629, 3667, 4)
 
 
+def test_run_summary_model_from_model_usage(settings):
+    env = {"structured_output": GOOD, "modelUsage": {
+        "router": {"outputTokens": 10},
+        "claude-haiku-5-5": {"outputTokens": 217},
+    }}
+    assert run_summary("x", settings, runner=fake_runner(stdout=json.dumps(env))).model == "claude-haiku-5-5"
+
+
 @pytest.mark.parametrize("extra", [{}, {"total_cost_usd": "n/a", "usage": "weird"}, {"usage": {"output_tokens": None}}])
-def test_run_haiku_usage_missing(settings, extra):
-    r = run_haiku("x", settings, runner=fake_runner(stdout=json.dumps({"structured_output": GOOD, **extra})))
+def test_run_summary_usage_missing(settings, extra):
+    r = run_summary("x", settings, runner=fake_runner(stdout=json.dumps({"structured_output": GOOD, **extra})))
     assert (r.cost_usd, r.input_tokens, r.output_tokens) == (None, None, None)
+
+
+def test_run_summary_custom_cmd_flat_json(tmp_path):
+    s = Settings(summarizer_cwd=tmp_path / "summ", summary_cmd="~/bin/cody --fast",
+                 summary_model="claude-haiku-5-5", summary_timeout_s=90)
+    calls = []
+    out = json.dumps({**GOOD, "model": "claude-haiku-5-5", "cost_usd": 0.00018,
+                      "input_tokens": 377, "output_tokens": 217})
+    r = run_summary("[user] hi", s, runner=fake_runner(stdout=out, calls=calls))
+    cmd, kw = calls[0]
+    assert not cmd[0].startswith("~") and cmd[0].endswith("/bin/cody") and cmd[1:] == ["--fast"]
+    assert kw["input"] == "[user] hi" and kw["timeout"] == 90 and kw["cwd"] == s.summarizer_cwd
+    assert kw["env"]["AGENTSYNC_SYSTEM_PROMPT"] == SYSTEM_PROMPT
+    assert json.loads(kw["env"]["AGENTSYNC_SUMMARY_SCHEMA"]) == SUMMARY_SCHEMA
+    assert kw["env"]["AGENTSYNC_PROMPT_VERSION"] == PROMPT_VERSION
+    assert kw["env"]["AGENTSYNC_SUMMARY_MODEL"] == "claude-haiku-5-5"
+    assert (r.description, r.model, r.cost_usd, r.input_tokens, r.output_tokens) == (
+        "Fix build and commit", "claude-haiku-5-5", 0.00018, 377, 217)
+
+
+def test_run_summary_custom_cmd_claude_envelope(tmp_path):
+    s = Settings(summarizer_cwd=tmp_path / "summ", summary_cmd="/usr/local/bin/custom-claude")
+    out = json.dumps({"structured_output": GOOD, "total_cost_usd": 0.002,
+                      "usage": {"input_tokens": 100, "output_tokens": 50},
+                      "modelUsage": {"sonnet[1m]": {"outputTokens": 50}}})
+    r = run_summary("x", s, runner=fake_runner(stdout=out))
+    assert (r.model, r.cost_usd, r.input_tokens, r.output_tokens) == ("sonnet[1m]", 0.002, 100, 50)
+
+
+def test_summary_settings_env_and_validation(monkeypatch):
+    for k in ("AGENTSYNC_SUMMARY_MODEL", "AGENTSYNC_SUMMARY_CMD", "AGENTSYNC_SUMMARY_TIMEOUT_S"):
+        monkeypatch.delenv(k, raising=False)
+    assert (default_summary_model(), default_summary_cmd(), default_summary_timeout_s()) == ("haiku", None, 120)
+
+    monkeypatch.setenv("AGENTSYNC_SUMMARY_MODEL", "  ")
+    monkeypatch.setenv("AGENTSYNC_SUMMARY_CMD", "  ")
+    monkeypatch.setenv("AGENTSYNC_SUMMARY_TIMEOUT_S", "")
+    assert (default_summary_model(), default_summary_cmd(), default_summary_timeout_s()) == ("haiku", None, 120)
+
+    monkeypatch.setenv("AGENTSYNC_SUMMARY_MODEL", "claude-haiku-5-5")
+    monkeypatch.setenv("AGENTSYNC_SUMMARY_CMD", "/usr/bin/env cody")
+    monkeypatch.setenv("AGENTSYNC_SUMMARY_TIMEOUT_S", "180")
+    s = Settings()
+    assert (s.summary_model, s.summary_cmd, s.summary_timeout_s) == ("claude-haiku-5-5", "/usr/bin/env cody", 180)
+
+    for bad_model in ("", "-p", "has space", "bad\nline"):
+        with pytest.raises(ValueError):
+            Settings(summary_model=bad_model)
+    with pytest.raises(ValueError):
+        Settings(summary_cmd="'unclosed quote")
+    for bad_timeout in (0, -5):
+        with pytest.raises(ValueError):
+            Settings(summary_timeout_s=bad_timeout)
+    monkeypatch.setenv("AGENTSYNC_SUMMARY_TIMEOUT_S", "nope")
+    with pytest.raises(ValueError):
+        default_summary_timeout_s()
 
 
 def test_due_respects_quiet_period(db):
@@ -134,6 +218,23 @@ def test_summary_row_written(db, settings):
     s = db.execute("select * from session_summary").fetchone()
     assert s["description"] == "Fix build and commit" and s["model"] == "haiku" and s["prompt_version"] == "v1"
     assert s["covers_until"] == NOW - timedelta(hours=1) and s["waiting_on_user"] is True
+
+
+def test_summary_row_records_custom_model(db, tmp_path):
+    add_session(db, "pi:x", NOW - timedelta(hours=1))
+    s = Settings(summarizer_cwd=tmp_path / "summ", summary_model="claude-haiku-5-5")
+    summarize_session(db, "pi:x", s, runner=fake_runner(), now=NOW)
+    row = db.execute("select model from session_summary where session_id='pi:x'").fetchone()
+    assert row["model"] == "claude-haiku-5-5"
+
+
+def test_summary_row_prefers_returned_model(db, tmp_path):
+    add_session(db, "pi:x", NOW - timedelta(hours=1))
+    s = Settings(summarizer_cwd=tmp_path / "summ", summary_cmd="/bin/fake")
+    out = json.dumps({**GOOD, "model": "gpt-6-luna"})
+    summarize_session(db, "pi:x", s, runner=fake_runner(stdout=out), now=NOW)
+    row = db.execute("select model from session_summary where session_id='pi:x'").fetchone()
+    assert row["model"] == "gpt-6-luna"
 
 
 def test_cli_failure_backs_off(db, settings):

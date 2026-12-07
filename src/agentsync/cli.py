@@ -5,6 +5,7 @@ import argparse
 import logging
 import sys
 import threading
+from dataclasses import replace
 
 from agentsync.config import Settings
 
@@ -18,6 +19,7 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser("rebuild", help="re-derive normalized tables from raw records")
     summ = sub.add_parser("summarize", help="summarize one session now")
     summ.add_argument("session_id")
+    summ.add_argument("--model", help="model name to pass to the summarizer")
     sub.add_parser("migrate", help="apply database migrations")
     return p
 
@@ -52,6 +54,12 @@ def main(argv: list[str] | None = None, settings: Settings | None = None) -> int
             print(f"rebuilt {rebuild(conn, settings)} sessions")
         elif args.cmd == "summarize":
             from agentsync.summarize.worker import summarize_session
+            if args.model is not None:
+                try:
+                    settings = replace(settings, summary_model=args.model)
+                except ValueError as e:
+                    print(f"invalid --model: {e}", file=sys.stderr)
+                    return 2
             if not summarize_session(conn, args.session_id, settings):
                 print(f"could not summarize {args.session_id}", file=sys.stderr)
                 return 1

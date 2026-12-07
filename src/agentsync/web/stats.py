@@ -274,8 +274,9 @@ def health(conn, now: datetime, settings: Settings) -> Health:
     h.last_run = _run_row(finished) if finished else None
     down: list[str] = []
     warn: list[str] = []
+    hung_after = max(3 * interval, timedelta(seconds=settings.summary_timeout_s * 3 + 60))
     running = latest["finished_at"] is None
-    if running and latest["started_at"] < now - 3 * interval:
+    if running and latest["started_at"] < now - hung_after:
         down.append(f"cycle hung since {latest['started_at'].astimezone():%H:%M} "
                     f"({_ago(now - latest['started_at'])} ago)")
     elif running:

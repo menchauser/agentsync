@@ -15,7 +15,7 @@ uv run agentsync rebuild
 uv run agentsync summarize <session-id>
 ```
 
-`AGENTSYNC_DSN` defaults to `postgresql:///agentsync`; `AGENTSYNC_PROJECTS_DIR` (unset by default) names projects relative to that folder; `AGENTSYNC_TEST_DSN` defaults to `postgresql:///agentsync_test`. The launchd agent template is `launchd/agentsync.plist.template` (label `io.github.menchauser.agentsync`, install steps in README); logs go to `~/Library/Logs/agentsync.log`.
+`AGENTSYNC_DSN` defaults to `postgresql:///agentsync`; `AGENTSYNC_PROJECTS_DIR` (unset by default) names projects relative to that folder; `AGENTSYNC_SUMMARY_MODEL` defaults to `haiku`; `AGENTSYNC_SUMMARY_CMD` (unset by default) replaces the built-in `claude` CLI invocation; `AGENTSYNC_SUMMARY_TIMEOUT_S` defaults to `120`; `AGENTSYNC_TEST_DSN` defaults to `postgresql:///agentsync_test`. The launchd agent template is `launchd/agentsync.plist.template` (label `io.github.menchauser.agentsync`, install steps in README); logs go to `~/Library/Logs/agentsync.log`.
 
 ## Hard rules
 
@@ -25,7 +25,7 @@ uv run agentsync summarize <session-id>
 - Raw tables (`raw_record`, `raw_file`) are append-only history; never rewrite them. Fix parsing in normalization, then re-derive with `agentsync rebuild`. Exception: `opslog.py` tables are operational, not derived, and `rebuild` leaves them alone. Likewise `session.dropped_activity_at` is user input: `write_session` must never overwrite it.
 - Ingestion must stay incremental and idempotent; never advance offsets past an incomplete trailing line.
 - Bridged Claude copies of pi sessions are linked to the primary pi session (`ingest/dedup.py`), never listed separately.
-- Summarizer: keep the no-session-persistence invocation and cwd exclusion so its own Claude runs are never ingested; redact secrets before sending transcripts to the Claude CLI.
+- Summarizer: keep the no-session-persistence invocation and cwd exclusion so its own Claude runs are never ingested; redact secrets before sending transcripts to the Claude CLI or custom summary command.
 - Web UI stays read-only except the drop/undrop toggle on the session page (same-origin POST only), bound to `127.0.0.1`, with `TrustedHostMiddleware`. No auth or remote access.
 - Search must handle Unicode, accents, and non-English text via `textnorm.py` and the PostgreSQL indexes.
 - Test fixtures in `tests/fixtures/` are anonymized; never add real transcripts or credentials.
