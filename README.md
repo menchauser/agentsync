@@ -1,7 +1,7 @@
 # agentsync
 
-Local index of Claude Code, pi and Kimi desktop sessions in PostgreSQL, with Haiku summaries,
-a recent-sessions page and archive search at http://127.0.0.1:8780/.
+Local index of Claude Code, pi and Kimi desktop sessions in PostgreSQL, with automated summaries
+(Claude Haiku by default), a recent-sessions page and archive search at http://127.0.0.1:8780/.
 
 macOS only. Source session files are only ever read, never modified.
 
@@ -9,7 +9,8 @@ macOS only. Source session files are only ever read, never modified.
 
 - [uv](https://docs.astral.sh/uv/) (it installs Python 3.14 for the project)
 - PostgreSQL 18
-- The `claude` CLI, logged in, for session summaries. Without it, ingest and search still work.
+- The `claude` CLI (logged in) or a custom `AGENTSYNC_SUMMARY_CMD` for session summaries. Without
+  either, ingest and search still work.
 
 The agents' session folders are read from their default locations under your home directory
 (see `src/agentsync/config.py`): `~/.claude/projects`, `~/.pi/agent/sessions`,
@@ -53,16 +54,21 @@ uv run agentsync ingest --once
 uv run agentsync serve
 ```
 
-Once the service runs, it summarizes the whole backlog with Haiku, a few sessions every few
-minutes, which uses your Claude quota for a while after the first install.
+Once the service runs, it summarizes the whole backlog with the configured model (Claude Haiku by
+default), a few sessions every few minutes, which uses your model quota for a while after the first
+install. Changing `AGENTSYNC_SUMMARY_MODEL` or `AGENTSYNC_SUMMARY_CMD` applies to future summaries
+only; existing summaries are kept unless you re-run `agentsync summarize <session-id>`.
 
 ### Custom summarizer command
 
-If you want to call an internal endpoint or another model runner directly instead of the
-`claude` CLI, set `AGENTSYNC_SUMMARY_CMD` (for example `~/.local/bin/agentsync-cody`).
-agentsync runs the command without a shell (`shlex.split`, expanding a leading `~`), with
-`cwd` set to an empty scratch directory, the condensed and redacted transcript on **stdin**,
-and these environment variables:
+The built-in runner invokes `claude -p --setting-sources ""` so user/project Claude settings never
+interfere with summarization. If you want to call a custom endpoint, use settings from
+`~/.claude/settings.json` (such as `apiKeyHelper` or `ANTHROPIC_BASE_URL`), or run another model
+provider/local LLM, set `AGENTSYNC_SUMMARY_CMD` (for example `$HOME/.local/bin/my-summarizer`).
+
+agentsync executes the command without a shell (`shlex.split`, expanding a leading `~`), with `cwd`
+set to an empty scratch directory, the condensed and redacted transcript on **stdin**, and these
+environment variables:
 
 - `AGENTSYNC_SYSTEM_PROMPT`: the summary instructions
 - `AGENTSYNC_SUMMARY_SCHEMA`: the JSON Schema for the summary fields
@@ -70,20 +76,20 @@ and these environment variables:
 - `AGENTSYNC_SUMMARY_MODEL`: configured model (or `--model` from `agentsync summarize`)
 
 The command writes a single JSON object to **stdout** with `description`, `summary`,
-`waiting_on_user`, `next_action` and optional `model`, `cost_usd`, `input_tokens`,
-`output_tokens` (a `claude --output-format json` envelope is also accepted). Non-zero exit
-codes trigger the normal retry backoff.
+`waiting_on_user`, `next_action`, and optional `model`, `cost_usd`, `input_tokens`, `output_tokens`
+(a `claude --output-format json` envelope is also accepted). If `model` is omitted, agentsync
+records `AGENTSYNC_SUMMARY_MODEL`. Non-zero exit codes trigger the normal retry backoff.
 
 ## Privacy
 
 The index, the database and the web UI stay on your machine; the UI listens on `127.0.0.1` only.
 Summaries are the one exception: to summarize a session, agentsync sends a condensed copy of its
-transcript to Anthropic through the `claude` CLI, under your Claude account. Before sending,
-common secret shapes are redacted (private keys, Anthropic/OpenAI/GitHub/AWS/Slack tokens, bearer
-tokens, `password=`/`token=`-style assignments), but that is pattern matching, not a guarantee:
-other sensitive text in your sessions is sent as is. If you don't want transcripts to leave the
-machine, don't install or log in to the `claude` CLI for the service; ingest and search work
-without it.
+transcript to Anthropic through the `claude` CLI (under your Claude account) or to whatever
+endpoint your `AGENTSYNC_SUMMARY_CMD` calls. Before sending, common secret shapes are redacted
+(private keys, Anthropic/OpenAI/GitHub/AWS/Slack tokens, bearer tokens, `password=`/`token=`-style
+assignments), but that is pattern matching, not a guarantee: other sensitive text in your sessions
+is sent as is. If you don't want transcripts to leave the machine, either leave the summarizer
+unconfigured (ingest and search still work) or point `AGENTSYNC_SUMMARY_CMD` at a local model.
 
 ## Run as a background service
 
@@ -96,9 +102,9 @@ has placeholders that you fill with absolute paths:
 | `@UV@`          | path to the `uv` binary                                        |
 | `@PROJECT_DIR@` | this checkout                                                  |
 | `@HOME@`        | your home directory (for the log file)                         |
-| `@PATH@`        | a `PATH` that contains `claude`; your shell's `PATH` is easiest |
+| `@PATH@`        | a `PATH` containing `claude` (or tools your summarizer needs); your shell's `PATH` is easiest |
 
-From the project directory, in a shell where both `uv` and `claude` are on `PATH`:
+From the project directory, in a shell where `uv` (and `claude`, if using the built-in runner) are on `PATH`:
 
 ```bash
 sed -e "s|@UV@|$(command -v uv)|g" \
@@ -110,13 +116,16 @@ plutil -lint ~/Library/LaunchAgents/io.github.menchauser.agentsync.plist
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/io.github.menchauser.agentsync.plist
 ```
 
-To set `AGENTSYNC_DSN` or `AGENTSYNC_PROJECTS_DIR` for the service, add it under
-`EnvironmentVariables` in the installed plist with an absolute path (launchd does not expand `~`),
-for example:
+To set any `AGENTSYNC_*` variable (`AGENTSYNC_DSN`, `AGENTSYNC_PROJECTS_DIR`,
+`AGENTSYNC_SUMMARY_MODEL`, `AGENTSYNC_SUMMARY_CMD`, `AGENTSYNC_SUMMARY_TIMEOUT_S`) for the service,
+add it under `EnvironmentVariables` in the installed plist with absolute paths (launchd does not
+expand `~`), for example:
 
 ```bash
-plutil -insert EnvironmentVariables.AGENTSYNC_PROJECTS_DIR -string "$HOME/p" \
-    ~/Library/LaunchAgents/io.github.menchauser.agentsync.plist
+PLIST=~/Library/LaunchAgents/io.github.menchauser.agentsync.plist
+plutil -insert EnvironmentVariables.AGENTSYNC_PROJECTS_DIR -string "$HOME/p" "$PLIST"
+plutil -insert EnvironmentVariables.AGENTSYNC_SUMMARY_MODEL -string "claude-haiku-5-5" "$PLIST"
+plutil -insert EnvironmentVariables.AGENTSYNC_SUMMARY_CMD -string "$HOME/.local/bin/my-summarizer" "$PLIST"
 ```
 
 then `bootout` and `bootstrap` the agent so launchd rereads the file.
@@ -143,8 +152,9 @@ dropdb agentsync   # optional: deletes the index
 
 ## Commands
 
+- `uv run agentsync migrate`: apply pending database migrations
 - `uv run agentsync serve`: web UI plus the background ingest and summary loop
-- `uv run agentsync ingest --once`: one ingest pass
+- `uv run agentsync ingest [--once]`: run the background ingest/summary loop without the web UI, or a single ingest pass with `--once`
 - `uv run agentsync rebuild`: re-derive normalized tables from the raw archive
 - `uv run agentsync summarize <session-id> [--model <name>]`: summarize one session now
 
